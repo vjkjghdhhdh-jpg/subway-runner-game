@@ -4,12 +4,19 @@
   var LANES = [-2, 0, 2];
   var GRAV = 22, JUMP_V = 7.5, STAND_H = 1.7, SLIDE_H = 0.9, SLIDE_T = 0.7;
   var Z_SPAWN = -110;
+  var SLEEPER_STEP = 1.1, SLEEPER_COUNT = 36;
+  var POLE_STEP = 12, POLE_COUNT = 12;
+  var STORY_LINES = [
+    { v: 'narr_1', t: 'روود كان بيبيع آيس كريم في حتة هادية، لحد ما الشرطة ظهرت وراه فجأة.' },
+    { v: 'narr_2', t: 'الشرطي جري وراه على السكة الحديد، والقطر جاي من بعيد.' },
+    { v: 'narr_3', t: 'اجري يا روود، وبص قدامك كويس... ويلا بينا!' }
+  ];
 
   var renderer = null, scene = null, camera = null;
-  var player = { laneIdx: 1, x: 0, y: 0, vy: 0, onGround: true, sliding: 0, phase: 0, stepAcc: 0, group: null, sprite: null, shadow: null, wasAir: false };
-  var cop = { group: null, x: 0, phase: 0, legL: null, legR: null, armL: null, armR: null };
-  var S = { state: 'menu', t: 0, dist: 0, coins: 0, speed: 10, nextSpawn: 28, nextPant: 4, nextPolice: 3, dieT: 0, best: 0, hudDist: '', hudCoins: '' };
-  var objs = [], coinsArr = [], stripes = [], pillars = [];
+  var player = { laneIdx: 1, x: 0, y: 0, vy: 0, onGround: true, sliding: 0, phase: 0, stepAcc: 0, group: null, sprite: null, shadow: null, spriteMat: null };
+  var cop = { group: null, x: 0, phase: 0, legL: null, legR: null, armL: null, armR: null, lightA: null, lightB: null };
+  var S = { state: 'story', t: 0, dist: 0, coins: 0, speed: 10, nextSpawn: 28, nextPant: 4, nextPolice: 3, dieT: 0, best: 0, hudDist: '', hudCoins: '', copGap: 2.2, hitKind: '', catchDone: false };
+  var objs = [], coinsArr = [], stripes = [], sleepers = [], poles = [], rails = [];
   var coinMat = null, rodOk = false;
   var ctx = null, master = null, sfxBus = null, voiceBus = null, noiseBuf = null;
   var buffers = {}, failedVoices = [], curVoice = null;
@@ -17,6 +24,7 @@
   var pd = null;
   var lastFrame = 0;
   var errs = [];
+  var story = { line: -1, skip: false, timer: null, done: false, started: false };
 
   function rnd(a, b) { return a + Math.random() * (b - a); }
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
@@ -115,7 +123,7 @@
   function sfxCoin() { tone(880, 880, 0.08, 'square', 0.09); tone(1320, 1320, 0.14, 'square', 0.09, 0.07); }
   function sfxSwoosh() { noise(0.18, 800, 1, 0.2, 2400); }
   function sfxSlide() { noise(0.45, 1400, 2, 0.2, 300); }
-  function sfxHorn() { tone(330, 330, 0.9, 'sawtooth', 0.07); tone(415, 415, 0.9, 'sawtooth', 0.05); }
+  function sfxHorn() { tone(311, 311, 1.1, 'sawtooth', 0.08); tone(370, 370, 1.1, 'sawtooth', 0.06); noise(0.9, 900, 3, 0.05); }
   function sfxCrash() { noise(0.6, 1200, 0.7, 0.5, 80); tone(200, 40, 0.6, 'sawtooth', 0.25); }
   function sfxSting() {
     tone(523, 523, 0.25, 'triangle', 0.18);
@@ -134,8 +142,8 @@
     document.body.insertBefore(renderer.domElement, document.body.firstChild);
 
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0e1a33);
-    scene.fog = new THREE.Fog(0x0e1a33, 30, 150);
+    scene.background = new THREE.Color(0x1a1f33);
+    scene.fog = new THREE.Fog(0x1a1f33, 30, 150);
 
     camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 300);
     camera.position.set(0, 4.2, 8.2);
@@ -145,24 +153,32 @@
     sun.position.set(3, 8, 4);
     scene.add(sun);
 
-    var ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 400), new THREE.MeshLambertMaterial({ color: 0x2a2e39 }));
+    // railway bed: gravel ground, ballast strip, two rails per track
+    var ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 400), new THREE.MeshLambertMaterial({ color: 0x3b3229 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, 0, -100);
     scene.add(ground);
+    addBox(scene, 7.4, 0.04, 400, 0x4a4238, 0, 0.02, -100);
+    LANES.forEach(function (lx) {
+      rails.push(addBox(scene, 0.12, 0.14, 400, 0xc9d1dc, lx - 0.34, 0.07, -100));
+      rails.push(addBox(scene, 0.12, 0.14, 400, 0xc9d1dc, lx + 0.34, 0.07, -100));
+    });
 
-    addBox(scene, 0.2, 0.04, 400, 0xffffff, -3.1, 0.02, -100);
-    addBox(scene, 0.2, 0.04, 400, 0xffffff, 3.1, 0.02, -100);
-
-    for (var i = 0; i < 16; i++) {
-      var zz = 12 - i * 8;
-      var s1 = addBox(scene, 0.12, 0.03, 3, 0xe6e6e6, -1, 0.02, zz);
-      var s2 = addBox(scene, 0.12, 0.03, 3, 0xe6e6e6, 1, 0.02, zz);
-      stripes.push(s1, s2);
+    for (var i = 0; i < SLEEPER_COUNT; i++) {
+      sleepers.push(addBox(scene, 7.6, 0.08, 0.34, 0x6b4a2b, 0, 0.05, 12 - i * SLEEPER_STEP));
     }
-    for (var j = 0; j < 12; j++) {
-      var pz = 12 - j * 12;
-      pillars.push(addBox(scene, 1.2, 4, 1.2, 0x3a3f4d, -5.6, 2, pz));
-      pillars.push(addBox(scene, 1.2, 4, 1.2, 0x3a3f4d, 5.6, 2, pz));
+
+    // telegraph poles on both sides
+    for (var j = 0; j < POLE_COUNT; j++) {
+      var pz = 12 - j * POLE_STEP;
+      [-6.2, 6.2].forEach(function (px) {
+        var g = new THREE.Group();
+        addBox(g, 0.28, 5, 0.28, 0x3a2a1c, 0, 2.5, 0);
+        addBox(g, 2.2, 0.2, 0.2, 0x3a2a1c, 0, 4.6, 0);
+        g.position.set(px, 0, pz);
+        scene.add(g);
+        poles.push(g);
+      });
     }
 
     // player: Rod billboard, feet at the origin
@@ -170,22 +186,21 @@
     scene.add(player.group);
     var geo = new THREE.PlaneGeometry(0.58, 1.9);
     geo.translate(0, 0.95, 0);
-    var rodMat = new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
-    player.spriteMat = rodMat;
-    player.sprite = new THREE.Mesh(geo, rodMat);
-    player.group.add(player.sprite);
-    var tex = new THREE.TextureLoader().load(document.getElementById('portrait').src, function () {
+    var rodTex = new THREE.TextureLoader().load(document.getElementById('portrait').src, function () {
       rodOk = true;
       rodMat.needsUpdate = true;
     });
-    rodMat.map = tex;
+    var rodMat = new THREE.MeshBasicMaterial({ map: rodTex, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
+    player.spriteMat = rodMat;
+    player.sprite = new THREE.Mesh(geo, rodMat);
+    player.group.add(player.sprite);
 
     var shGeo = new THREE.CircleGeometry(0.5, 20);
     shGeo.rotateX(-Math.PI / 2);
     player.shadow = new THREE.Mesh(shGeo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
     scene.add(player.shadow);
 
-    // police officer
+    // police officer (distinct figure, runs beside the player and flashes lights)
     cop.group = new THREE.Group();
     scene.add(cop.group);
     var navy = 0x1d3557, dark = 0x111111;
@@ -199,6 +214,8 @@
     cap.position.set(0, 2.14, 0);
     cop.group.add(cap);
     addBox(cop.group, 0.44, 0.04, 0.2, dark, 0, 2.08, -0.2);
+    cop.lightA = addBox(cop.group, 0.16, 0.1, 0.14, 0xff2222, -0.12, 2.27, 0);
+    cop.lightB = addBox(cop.group, 0.16, 0.1, 0.14, 0x2266ff, 0.12, 2.27, 0);
     function limb(w, h, d, c, px, py) {
       var p = new THREE.Group();
       p.position.set(px, py, 0);
@@ -211,7 +228,7 @@
     addBox(cop.armR, 0.06, 0.5, 0.06, 0x6b3e1e, 0, -0.85, 0.05);
     cop.legL = limb(0.24, 0.9, 0.24, 0x0b1a2e, -0.16, 0.95);
     cop.legR = limb(0.24, 0.9, 0.24, 0x0b1a2e, 0.16, 0.95);
-    cop.group.position.set(-1.1, 0, 2.2);
+    cop.group.position.set(-1.1, 0, S.copGap);
 
     coinMat = new THREE.MeshLambertMaterial({ color: 0xffd23f, emissive: 0x553300 });
     camera.lookAt(0, 1.4, -6);
@@ -222,18 +239,37 @@
   function addObs(kind, laneIdx, z) {
     var g = new THREE.Group();
     var lx = LANES[laneIdx];
-    var hx, hz, y0, y1;
+    var hx, hz, y0, y1, wheels = null;
     if (kind === 'train') {
-      addBox(g, 1.7, 3.0, 10, 0x2a6fd6, 0, 1.5, 0);
-      addBox(g, 1.74, 0.8, 8, 0xbfe9ff, 0, 2.1, 0);
-      addBox(g, 1.75, 0.15, 10.1, 0x1b2540, 0, 3.07, 0);
-      addBox(g, 1.5, 0.5, 0.1, 0xff3030, 0, 1.0, -5.05);
+      // locomotive-style train, nose toward the player
+      addBox(g, 1.7, 2.5, 8.2, 0xc0392b, 0, 1.45, -0.9);
+      addBox(g, 1.72, 0.3, 8.3, 0xffd23f, 0, 1.6, -0.9);
+      addBox(g, 1.6, 2.1, 1.8, 0x1f2a44, 0, 1.2, 4.1);
+      addBox(g, 1.75, 0.15, 8.4, 0x2b2b2b, 0, 2.8, -0.9);
+      addBox(g, 0.02, 0.8, 6, 0xbfe9ff, -0.86, 2.1, -0.9);
+      addBox(g, 0.02, 0.8, 6, 0xbfe9ff, 0.86, 2.1, -0.9);
+      addBox(g, 1.3, 0.8, 0.05, 0xbfe9ff, 0, 2.0, 5.02);
+      addBox(g, 0.4, 0.3, 0.06, 0xfff27a, -0.45, 1.3, 5.06);
+      addBox(g, 0.4, 0.3, 0.06, 0xfff27a, 0.45, 1.3, 5.06);
+      addBox(g, 1.5, 0.4, 0.08, 0xff3030, 0, 1.0, -5.05);
+      wheels = [];
+      var wgeo = new THREE.CylinderGeometry(0.35, 0.35, 0.12, 12);
+      wgeo.rotateZ(Math.PI / 2);
+      [-3.4, -1.0, 1.4, 3.4].forEach(function (wz) {
+        [-0.9, 0.9].forEach(function (wx) {
+          var w = new THREE.Mesh(wgeo, mat(0x222222));
+          w.position.set(wx, 0.35, wz);
+          g.add(w);
+          wheels.push(w);
+        });
+      });
       hx = 0.85; hz = 5; y0 = 0; y1 = 3.0;
     } else if (kind === 'barrier') {
       addBox(g, 1.4, 0.9, 0.5, 0xff7a1a, 0, 0.45, 0);
       addBox(g, 1.42, 0.14, 0.52, 0xffffff, 0, 0.6, 0);
       hx = 0.7; hz = 0.25; y0 = 0; y1 = 0.9;
     } else {
+      // signal gantry over the tracks
       addBox(g, 1.9, 1.1, 0.5, 0x3c4452, 0, 2.05, 0);
       addBox(g, 1.92, 0.2, 0.52, 0xffd23f, 0, 1.62, 0);
       addBox(g, 0.14, 1.5, 0.14, 0x3c4452, -0.95, 0.75, 0);
@@ -243,7 +279,7 @@
     }
     g.position.set(lx, 0, z);
     scene.add(g);
-    var o = { kind: kind, lane: laneIdx, lx: lx, z: z, hx: hx, hz: hz, y0: y0, y1: y1, mesh: g };
+    var o = { kind: kind, lane: laneIdx, lx: lx, z: z, hx: hx, hz: hz, y0: y0, y1: y1, mesh: g, wheels: wheels };
     objs.push(o);
     return o;
   }
@@ -325,10 +361,12 @@
     player.sprite.scale.y = 1;
     S.t = 0; S.dist = 0; S.coins = 0; S.speed = 10;
     S.nextSpawn = 28; S.nextPant = 4; S.nextPolice = 3; S.dieT = 0;
+    S.copGap = 2.2; S.catchDone = false; S.hitKind = '';
     cop.x = 0;
   }
 
   function startGame() {
+    if (S.state !== 'menu' && S.state !== 'over') return;
     initAudio();
     resetWorld();
     document.getElementById('menu').classList.add('hidden');
@@ -336,13 +374,55 @@
     S.state = 'playing';
   }
 
+  /* ---------- story (narrated, before the first run) ---------- */
+
+  function storyStep(i) {
+    if (S.state !== 'story') return;
+    story.line = i;
+    if (i >= STORY_LINES.length) { storyEnd(); return; }
+    var L = STORY_LINES[i];
+    document.getElementById('story-text').textContent = L.t;
+    var ok = playVoice(L.v, 1);
+    var ms = (ok && buffers[L.v]) ? buffers[L.v].duration * 1000 + 350 : 3000;
+    story.timer = setTimeout(function () {
+      story.timer = null;
+      if (story.skip) storyEnd(); else storyStep(i + 1);
+    }, ms);
+  }
+
+  function storyStart() {
+    if (story.started) return;
+    story.started = true;
+    storyStep(0);
+  }
+
+  function storyEnd() {
+    if (story.done) return;
+    story.done = true;
+    if (story.timer) { clearTimeout(story.timer); story.timer = null; }
+    S.state = 'menu';
+    document.getElementById('story').classList.add('hidden');
+    document.getElementById('menu').classList.remove('hidden');
+  }
+
+  function skipStory() {
+    if (S.state !== 'story' || story.done) return;
+    // the current line finishes, then the story ends: the voice is never cut mid-word
+    story.skip = true;
+    document.getElementById('skip-btn').classList.add('hidden');
+  }
+
   function crash(kind) {
     if (S.state !== 'playing') return;
     S.state = 'dying';
     S.dieT = 0;
+    S.hitKind = kind;
+    S.catchDone = false;
     sfxCrash();
-    if (kind === 'barrier') playVoice('player_hurt', 1);
+    if (kind === 'train') playVoice('player_train', 1);
+    else if (kind === 'barrier') playVoice('player_hurt', 1);
     else playVoice('player_no', 1);
+    S.copGap = 0.9;
   }
 
   function gameOver() {
@@ -449,6 +529,7 @@
       var o = objs[i];
       o.z += mv;
       o.mesh.position.z = o.z;
+      if (o.wheels) for (var w = 0; w < o.wheels.length; w++) o.wheels[w].rotation.x += mv / 0.35;
       if (o.z - o.hz > 8) { scene.remove(o.mesh); objs.splice(i, 1); }
     }
     for (var k = coinsArr.length - 1; k >= 0; k--) {
@@ -458,13 +539,13 @@
       c.mesh.rotation.y += dt * 4;
       if (c.z > 6) { scene.remove(c.mesh); coinsArr.splice(k, 1); }
     }
-    for (var s = 0; s < stripes.length; s++) {
-      stripes[s].position.z += mv;
-      if (stripes[s].position.z > 12) stripes[s].position.z -= 128;
+    for (var sl = 0; sl < sleepers.length; sl++) {
+      sleepers[sl].position.z += mv;
+      if (sleepers[sl].position.z > 12) sleepers[sl].position.z -= SLEEPER_STEP * SLEEPER_COUNT;
     }
-    for (var p = 0; p < pillars.length; p++) {
-      pillars[p].position.z += mv;
-      if (pillars[p].position.z > 12) pillars[p].position.z -= 144;
+    for (var p = 0; p < poles.length; p++) {
+      poles[p].position.z += mv;
+      if (poles[p].position.z > 12) poles[p].position.z -= POLE_STEP * POLE_COUNT;
     }
 
     if (running && S.dist >= S.nextSpawn) {
@@ -476,17 +557,30 @@
     if (running) checkCollisions();
 
     if (running || dying) {
+      // police chase: runs beside the player, gap pulses while chasing, closes in after a hit
       var cs = dying ? 0.3 : 1;
       var tx = player.x + (player.x >= 0 ? -1.1 : 1.1);
       cop.x += (tx - cop.x) * Math.min(1, dt * 6);
       cop.phase += dt * S.speed * 0.9 * cs;
-      var zt = dying ? 2.2 - Math.min(1.5, S.dieT * 1.5) : 2.2;
+      if (running) {
+        var gapTarget = 2.0 + 0.35 * Math.sin(S.t * 0.9);
+        S.copGap += (gapTarget - S.copGap) * Math.min(1, dt * 1.5);
+      }
+      var zt = dying ? Math.max(0.5, S.copGap - S.dieT * 1.2) : S.copGap;
       cop.group.position.set(cop.x, 0, zt);
       var sw = Math.sin(cop.phase) * 0.9;
       cop.legL.rotation.x = sw;
       cop.legR.rotation.x = -sw;
       cop.armL.rotation.x = -sw * 0.8;
       cop.armR.rotation.x = sw * 0.8;
+      var flash = Math.floor(S.t * 6) % 2;
+      cop.lightA.visible = flash === 0;
+      cop.lightB.visible = flash === 1;
+    }
+
+    if (dying && !S.catchDone && S.hitKind !== 'train' && S.dieT > 1.0) {
+      S.catchDone = true;
+      playVoice('police_catch', 1);
     }
 
     player.group.position.set(player.x, player.y, 0);
@@ -507,7 +601,7 @@
     var cc = 'عملات: ' + S.coins;
     if (cc !== S.hudCoins) { document.getElementById('hud-coins').textContent = cc; S.hudCoins = cc; }
 
-    if (dying && S.dieT > 1.5) gameOver();
+    if (dying && S.dieT > 3.4) gameOver();
   }
 
   function loop(now) {
@@ -527,7 +621,9 @@
   function onKey(e) {
     var k = e.key;
     if (k === 'Enter') {
-      if (!e.repeat && (S.state === 'menu' || S.state === 'over')) startGame();
+      if (e.repeat) return;
+      if (S.state === 'story') skipStory();
+      else if (S.state === 'menu' || S.state === 'over') startGame();
       return;
     }
     if (S.state !== 'playing') return;
@@ -540,7 +636,7 @@
     if (handled) e.preventDefault();
   }
 
-  function onPointerDown(e) { pd = { x: e.clientX, y: e.clientY }; }
+  function onPointerDown(e) { initAudio(); pd = { x: e.clientX, y: e.clientY }; }
 
   function onPointerUp(e) {
     if (!pd) return;
@@ -569,17 +665,21 @@
     setupScene();
     document.getElementById('start-btn').addEventListener('click', startGame);
     document.getElementById('again-btn').addEventListener('click', startGame);
+    document.getElementById('skip-btn').addEventListener('click', skipStory);
     window.addEventListener('keydown', onKey);
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('resize', onResize);
     try { S.best = Number(localStorage.getItem('subway-best')) || 0; } catch (e) {}
+    initAudio();
     lastFrame = performance.now();
     requestAnimationFrame(loop);
+    setTimeout(storyStart, 600);
   }
 
   window.__game = {
     get state() { return S.state; },
+    get story() { return { line: story.line, done: story.done, skipping: story.skip, text: document.getElementById('story-text').textContent }; },
     get lane() { return player.laneIdx; },
     get x() { return player.x; },
     get y() { return player.y; },
@@ -589,11 +689,17 @@
     get coins() { return S.coins; },
     get speed() { return S.speed; },
     get objects() { return objs.length; },
+    get trains() { return objs.filter(function (o) { return o.kind === 'train'; }).length; },
+    get rails() { return rails.length; },
+    get sleepers() { return sleepers.length; },
+    get cop() { return { x: cop.group.position.x, z: cop.group.position.z }; },
     get rodLoaded() { return rodOk; },
     get errors() { return errs.slice(); },
     get voices() { return { loaded: Object.keys(buffers).sort(), failed: failedVoices.slice(), total: Object.keys(VOICES).length }; },
     get audio() { return { ready: !!ctx, state: ctx ? ctx.state : 'none' }; },
+    get lastCrash() { return S.hitKind; },
     start: startGame,
+    skip: skipStory,
     left: function () { laneMove(-1); },
     right: function () { laneMove(1); },
     jump: jump,
