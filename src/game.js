@@ -136,21 +136,18 @@
 
   /* ---------- scene ---------- */
 
-  // The game always draws landscape. On a portrait screen the whole page is turned 90 degrees
-  // (CSS class "rot") and the drawing area uses the long side as its width.
+  // The game fills the whole screen in its real shape. On a tall (portrait) screen the view
+  // is widened vertically so the three lanes still fit side to side.
   function viewSize() {
     var w = window.innerWidth, h = window.innerHeight;
-    var rot = h > w;
-    var root = document.documentElement;
-    if (rot) root.classList.add('rot'); else root.classList.remove('rot');
-    var b = document.body.style;
-    if (rot) {
-      b.width = h + 'px'; b.height = w + 'px';
-      b.transform = 'translateX(' + w + 'px) rotate(90deg)';
-    } else {
-      b.width = ''; b.height = ''; b.transform = '';
-    }
-    return { w: rot ? h : w, h: rot ? w : h, rot: rot };
+    return { w: w, h: h, rot: false };
+  }
+
+  function camFov(vs) {
+    var a = vs.w / vs.h;
+    var t = Math.tan(30 * Math.PI / 180);
+    if (a < 1) t = Math.max(t, 0.5 / a);
+    return 2 * Math.atan(t) * 180 / Math.PI;
   }
 
   function setupScene() {
@@ -164,7 +161,7 @@
     scene.background = new THREE.Color(0x1a1f33);
     scene.fog = new THREE.Fog(0x1a1f33, 30, 150);
 
-    camera = new THREE.PerspectiveCamera(60, vs.w / vs.h, 0.1, 300);
+    camera = new THREE.PerspectiveCamera(camFov(vs), vs.w / vs.h, 0.1, 300);
     camera.position.set(0, 4.2, 8.2);
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.75));
@@ -661,8 +658,6 @@
     if (!pd) return;
     var dx = e.clientX - pd.x, dy = e.clientY - pd.y;
     pd = null;
-    // on a turned (portrait) screen, map the swipe back into the game's own sideways frame
-    if (document.documentElement.classList.contains('rot')) { var t = dx; dx = dy; dy = -t; }
     if (S.state !== 'playing') return;
     var ax = Math.abs(dx), ay = Math.abs(dy);
     if (Math.max(ax, ay) < 28) { jump(); return; }
@@ -674,6 +669,7 @@
   function onResize() {
     var vs = viewSize();
     camera.aspect = vs.w / vs.h;
+    camera.fov = camFov(vs);
     camera.updateProjectionMatrix();
     renderer.setSize(vs.w, vs.h);
   }

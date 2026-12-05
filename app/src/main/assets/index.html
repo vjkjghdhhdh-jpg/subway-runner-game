@@ -10,8 +10,6 @@ canvas{display:block;width:100vw;height:100vh}
 #hud{position:fixed;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:12px 14px;font-weight:800;font-size:19px;text-shadow:0 2px 4px #000;pointer-events:none}
 #hud .box{background:rgba(0,0,0,.35);border-radius:12px;padding:6px 12px}
 #portrait{position:fixed;left:10px;bottom:12px;width:64px;height:auto;border-radius:12px;background:rgba(255,255,255,.18);padding:4px;pointer-events:none;box-shadow:0 2px 6px #000}
-html.rot,html.rot body{overflow:hidden}
-html.rot body{position:fixed;left:0;top:0;transform-origin:0 0}
 .screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,10,25,.74);text-align:center;padding:22px;box-sizing:border-box}
 .hidden{display:none !important}
 .screen h1{font-size:44px;margin:0 0 10px;color:#ffd23f;text-shadow:0 4px 0 #8a5a00}
@@ -188,21 +186,18 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
 
   /* ---------- scene ---------- */
 
-  // The game always draws landscape. On a portrait screen the whole page is turned 90 degrees
-  // (CSS class "rot") and the drawing area uses the long side as its width.
+  // The game fills the whole screen in its real shape. On a tall (portrait) screen the view
+  // is widened vertically so the three lanes still fit side to side.
   function viewSize() {
     var w = window.innerWidth, h = window.innerHeight;
-    var rot = h > w;
-    var root = document.documentElement;
-    if (rot) root.classList.add('rot'); else root.classList.remove('rot');
-    var b = document.body.style;
-    if (rot) {
-      b.width = h + 'px'; b.height = w + 'px';
-      b.transform = 'translateX(' + w + 'px) rotate(90deg)';
-    } else {
-      b.width = ''; b.height = ''; b.transform = '';
-    }
-    return { w: rot ? h : w, h: rot ? w : h, rot: rot };
+    return { w: w, h: h, rot: false };
+  }
+
+  function camFov(vs) {
+    var a = vs.w / vs.h;
+    var t = Math.tan(30 * Math.PI / 180);
+    if (a < 1) t = Math.max(t, 0.5 / a);
+    return 2 * Math.atan(t) * 180 / Math.PI;
   }
 
   function setupScene() {
@@ -216,7 +211,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     scene.background = new THREE.Color(0x1a1f33);
     scene.fog = new THREE.Fog(0x1a1f33, 30, 150);
 
-    camera = new THREE.PerspectiveCamera(60, vs.w / vs.h, 0.1, 300);
+    camera = new THREE.PerspectiveCamera(camFov(vs), vs.w / vs.h, 0.1, 300);
     camera.position.set(0, 4.2, 8.2);
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.75));
@@ -713,8 +708,6 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     if (!pd) return;
     var dx = e.clientX - pd.x, dy = e.clientY - pd.y;
     pd = null;
-    // on a turned (portrait) screen, map the swipe back into the game's own sideways frame
-    if (document.documentElement.classList.contains('rot')) { var t = dx; dx = dy; dy = -t; }
     if (S.state !== 'playing') return;
     var ax = Math.abs(dx), ay = Math.abs(dy);
     if (Math.max(ax, ay) < 28) { jump(); return; }
@@ -726,6 +719,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
   function onResize() {
     var vs = viewSize();
     camera.aspect = vs.w / vs.h;
+    camera.fov = camFov(vs);
     camera.updateProjectionMatrix();
     renderer.setSize(vs.w, vs.h);
   }
