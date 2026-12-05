@@ -10,7 +10,7 @@ const profile = mkdtempSync(join(tmpdir(), 'sg-chrome-'));
 const chrome = spawn('/usr/bin/chromium', [
   '--headless=new', '--no-sandbox', '--disable-gpu-sandbox', '--use-gl=angle', '--use-angle=swiftshader',
   '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
-  `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, '--window-size=390,844', 'about:blank'
+  `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, '--window-size=844,390', 'about:blank'
 ], { stdio: 'ignore' });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,12 +50,14 @@ const shot = async (name) => {
 await send('Runtime.enable');
 await send('Page.enable');
 await send('Log.enable');
-await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true });
 await send('Page.navigate', { url: 'file:///workspace/agent/build/subway-game/index.html' });
 await sleep(2500);
 
 const report = {};
 report.boot = await ev('JSON.stringify({three: typeof THREE, state: __game.state, story: __game.story, voices: __game.voices, rails: __game.rails, sleepers: __game.sleepers, errors: __game.errors})');
+// v4: the removed line and its subtitle must be gone; a landscape viewport is not turned
+report.lineGone = await ev('JSON.stringify({inPage: document.body.innerHTML.includes("مش بالعرض"), subtitleEl: !!document.getElementById("subtitle"), turned: document.documentElement.classList.contains("rot"), viewport: [window.innerWidth, window.innerHeight]})');
 
 // story: starts on its own, start must be refused while it plays
 report.storyShot = await shot('shot-story');

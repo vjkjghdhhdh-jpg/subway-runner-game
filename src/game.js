@@ -4,7 +4,6 @@
   var LANES = [-2, 0, 2];
   var GRAV = 22, JUMP_V = 8.5, STAND_H = 1.7, SLIDE_H = 0.9, SLIDE_T = 0.85;
   var CROUCH_SCALE = 0.5;
-  var PLAYER_LINE = { v: 'player_line', t: 'مش بالعرض' };
   var Z_SPAWN = -110;
   var SLEEPER_STEP = 1.1, SLEEPER_COUNT = 36;
   var POLE_STEP = 12, POLE_COUNT = 12;
@@ -88,22 +87,6 @@
     } catch (e) { return false; }
   }
 
-  // the character's own line ("مش بالعرض"): spoken when the clip exists, always shown as a subtitle
-  var subTimer = null;
-  function showSubtitle(text, ms) {
-    var el = document.getElementById('subtitle');
-    el.textContent = text;
-    el.classList.remove('hidden');
-    if (subTimer) clearTimeout(subTimer);
-    subTimer = setTimeout(function () { el.classList.add('hidden'); subTimer = null; }, ms);
-  }
-  function sayLine() {
-    var ok = playVoice(PLAYER_LINE.v, 1);
-    var ms = (ok && buffers[PLAYER_LINE.v]) ? buffers[PLAYER_LINE.v].duration * 1000 + 300 : 2200;
-    showSubtitle(PLAYER_LINE.t, Math.max(2200, ms));
-    return ok;
-  }
-
   function tone(f0, f1, dur, type, vol, delay) {
     if (!ctx) return;
     var t = ctx.currentTime + (delay || 0);
@@ -153,17 +136,35 @@
 
   /* ---------- scene ---------- */
 
+  // The game always draws landscape. On a portrait screen the whole page is turned 90 degrees
+  // (CSS class "rot") and the drawing area uses the long side as its width.
+  function viewSize() {
+    var w = window.innerWidth, h = window.innerHeight;
+    var rot = h > w;
+    var root = document.documentElement;
+    if (rot) root.classList.add('rot'); else root.classList.remove('rot');
+    var b = document.body.style;
+    if (rot) {
+      b.width = h + 'px'; b.height = w + 'px';
+      b.transform = 'translateX(' + w + 'px) rotate(90deg)';
+    } else {
+      b.width = ''; b.height = ''; b.transform = '';
+    }
+    return { w: rot ? h : w, h: rot ? w : h, rot: rot };
+  }
+
   function setupScene() {
+    var vs = viewSize();
     renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(vs.w, vs.h);
     document.body.insertBefore(renderer.domElement, document.body.firstChild);
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1a1f33);
     scene.fog = new THREE.Fog(0x1a1f33, 30, 150);
 
-    camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 300);
+    camera = new THREE.PerspectiveCamera(60, vs.w / vs.h, 0.1, 300);
     camera.position.set(0, 4.2, 8.2);
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.75));
@@ -390,7 +391,6 @@
     document.getElementById('menu').classList.add('hidden');
     document.getElementById('over').classList.add('hidden');
     S.state = 'playing';
-    sayLine();
   }
 
   /* ---------- story (narrated, before the first run) ---------- */
@@ -438,12 +438,9 @@
     S.hitKind = kind;
     S.catchDone = false;
     sfxCrash();
-    // the character's line on every crash; the older crash clips play only if the line clip is missing
-    if (!sayLine()) {
-      if (kind === 'train') playVoice('player_train', 1);
-      else if (kind === 'barrier') playVoice('player_hurt', 1);
-      else playVoice('player_no', 1);
-    }
+    if (kind === 'train') playVoice('player_train', 1);
+    else if (kind === 'barrier') playVoice('player_hurt', 1);
+    else playVoice('player_no', 1);
     S.copGap = 0.9;
   }
 
@@ -664,6 +661,8 @@
     if (!pd) return;
     var dx = e.clientX - pd.x, dy = e.clientY - pd.y;
     pd = null;
+    // on a turned (portrait) screen, map the swipe back into the game's own sideways frame
+    if (document.documentElement.classList.contains('rot')) { var t = dx; dx = dy; dy = -t; }
     if (S.state !== 'playing') return;
     var ax = Math.abs(dx), ay = Math.abs(dy);
     if (Math.max(ax, ay) < 28) { jump(); return; }
@@ -673,9 +672,10 @@
   }
 
   function onResize() {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    var vs = viewSize();
+    camera.aspect = vs.w / vs.h;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(vs.w, vs.h);
   }
 
   /* ---------- boot ---------- */
@@ -715,10 +715,6 @@
         if (o.lane === player.laneIdx && o.z - o.hz < 0.35 && (best === null || o.z > best.z)) best = { z: o.z, kind: o.kind };
       }
       return best;
-    },
-    get line() {
-      var el = document.getElementById('subtitle');
-      return { text: PLAYER_LINE.t, voice: !!buffers[PLAYER_LINE.v], subtitle: el.textContent, shown: !el.classList.contains('hidden') };
     },
     get dist() { return S.dist; },
     get coins() { return S.coins; },
