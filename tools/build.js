@@ -1,4 +1,4 @@
-// Inlines three.js, voice clips, the Rod picture and the game script into one HTML file.
+// Inlines three.js, voice clips, the Rod picture, the Rod and police cut-outs and the game script into one HTML file.
 const fs = require('fs');
 const path = require('path');
 const root = '/workspace/agent/build/subway-game';
@@ -7,6 +7,10 @@ const shell = read(path.join(root, 'src/shell.html'));
 const game = read(path.join(root, 'src/game.js'));
 const three = read('/workspace/agent/build/three.min.js');
 const rodPng = 'data:image/png;base64,' + fs.readFileSync('/workspace/agent/rod-preview/rod-keyed.png').toString('base64');
+const figures = {
+  rod: 'data:image/png;base64,' + fs.readFileSync(path.join(root, 'art/rod-figure.png')).toString('base64'),
+  cop: 'data:image/png;base64,' + fs.readFileSync(path.join(root, 'art/police-figure.png')).toString('base64'),
+};
 const voiceDir = path.join(root, 'assets/voice');
 const voices = {};
 for (const f of fs.readdirSync(voiceDir).sort()) {
@@ -20,6 +24,7 @@ let html = shell;
 html = html.split('__ROD_PNG__').join(rodPng);
 html = html.split('/*__THREE__*/').join(three);
 html = html.split('/*__VOICES__*/').join(JSON.stringify(voices));
+html = html.split('/*__FIGURES__*/').join(JSON.stringify(figures));
 html = html.split('/*__GAME__*/').join(game);
 fs.writeFileSync(path.join(root, 'index.html'), html);
 const assetsDir = path.join(root, 'app/src/main/assets');

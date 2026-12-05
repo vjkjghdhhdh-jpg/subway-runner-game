@@ -142,143 +142,68 @@
   }
   function sfxSiren() { tone(700, 1000, 0.6, 'sine', 0.05); tone(1000, 650, 0.6, 'sine', 0.05, 0.6); }
 
-  /* ---------- drawn characters: Rod and the police, drawn on canvas (no image files) ---------- */
+  /* ---------- characters: Rod and the police, from realistic cut-out pictures ---------- */
 
-  // Each pose is drawn once at start-up into a small canvas; the game then only swaps which
-  // picture the billboard shows. The running frame follows the game speed, so it changes smoothly.
-  var FW = 200, FH = 400, FOOT_Y = 392;
+  // The two pictures are inlined by the build (FIGURES). Each pose is painted onto a canvas of the same
+  // shape as the billboard (1 wide, 2 tall), so the figures keep the size and lane position they had in v8.
+  // Between poses only tilt, bob and a little squash change; the picture itself is not redrawn.
+  var FW = 360, FH = 720, FOOT_Y = 712;
   var rodFrames = null, copFrames = null, figGeo = null;
 
-  function seg(c, x, y, len, ang, w, col) {
-    var x2 = x + Math.sin(ang) * len, y2 = y + Math.cos(ang) * len;
-    c.strokeStyle = col; c.lineWidth = w; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(x, y); c.lineTo(x2, y2); c.stroke();
-    return { x: x2, y: y2 };
-  }
-  function blob(c, x, y, rx, ry, col) {
-    c.fillStyle = col; c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); c.fill();
-  }
-  function fillPath(c, pts, col) {
-    c.fillStyle = col; c.beginPath(); c.moveTo(pts[0][0], pts[0][1]);
-    for (var i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
-    c.closePath(); c.fill();
-  }
-
-  var LOOK_ROD = { shirt: '#f4f4f2', sleeve: '#f4f4f2', sleeveW: 16, forearmW: 14, skin: '#f1dfb8', head: '#f3e8cc', headRx: 40, headRy: 50, pants: '#3a3f55', shoe: '#1a1a1a', cop: false };
-  var LOOK_COP = { shirt: '#1d3557', sleeve: '#1d3557', sleeveW: 20, forearmW: 18, skin: '#c58a5c', head: '#c58a5c', headRx: 34, headRy: 42, pants: '#15264a', shoe: '#111111', cop: true };
-
-  // P holds the joint angles in radians, measured from straight down (positive swings to the right
-  // of the picture). Feet sit at the bottom of the canvas.
-  function drawFig(c, P, K, face) {
+  function paintPose(cv, img, P) {
+    var c = cv.getContext('2d');
+    c.clearRect(0, 0, FW, FH);
     c.save();
     c.translate(FW / 2, FOOT_Y);
     c.rotate(P.tilt || 0);
-    c.translate(0, P.bob || 0);
-    // legs, far leg first
-    [[12, P.rl, P.rs], [-12, P.ll, P.ls]].forEach(function (L) {
-      var k = seg(c, L[0], -142, 62, L[1], 22, K.pants);
-      var f = seg(c, k.x, k.y, 58, L[2], 19, K.pants);
-      blob(c, f.x + 5, f.y + 3, 14, 7, K.shoe);
-    });
-    // torso
-    c.beginPath(); c.moveTo(-40, -216); c.quadraticCurveTo(0, -230, 40, -216); c.lineTo(38, -146); c.lineTo(-38, -146); c.closePath();
-    c.fillStyle = K.shirt; c.fill();
-    if (K.cop) {
-      fillPath(c, [[-40, -156], [40, -156], [40, -146], [-40, -146]], '#111111');
-      fillPath(c, [[-6, -156], [6, -156], [6, -146], [-6, -146]], '#e9c46a');
-      blob(c, -18, -198, 5, 5, '#e9c46a');
-      fillPath(c, [[38, -152], [50, -152], [50, -134], [38, -134]], '#0b0b0b');
-    } else {
-      c.beginPath(); c.moveTo(-30, -196); c.lineTo(30, -196); c.lineTo(38, -84); c.quadraticCurveTo(0, -74, -38, -84); c.closePath();
-      c.fillStyle = '#2e4a8a'; c.fill();
-      blob(c, -14, -160, 5, 4, '#7a4e36'); blob(c, 16, -124, 4, 4, '#7a4e36'); blob(c, 10, -98, 5, 4, '#6a3f2c');
-      fillPath(c, [[0, -214], [-14, -222], [-14, -206]], '#d92b2b');
-      fillPath(c, [[0, -214], [14, -222], [14, -206]], '#d92b2b');
-      blob(c, 0, -214, 4, 4, '#a01c1c');
-    }
-    // arms: right then left, each upper arm and forearm with a hand
-    [[40, P.ru, P.rf], [-40, P.lu, P.lf]].forEach(function (A) {
-      var e = seg(c, A[0], -212, 40, A[1], K.sleeveW, K.sleeve);
-      var h = seg(c, e.x, e.y, 36, A[2], K.forearmW, K.sleeve);
-      blob(c, h.x, h.y + 2, 8, 8, K.skin);
-    });
-    // head
-    blob(c, 0, -274, K.headRx, K.headRy, K.head);
-    if (K.cop) drawCopFace(c, face); else drawRodFace(c, face);
+    c.scale(P.sx || 1, P.sy || 1);
+    c.translate(0, P.dy || 0);
+    c.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight);
     c.restore();
   }
 
-  function drawRodFace(c, f) {
-    var er = f.wide ? 10 : 9, ery = f.wide ? 12 : 11;
-    blob(c, -16, -286, er, ery, '#ffffff'); blob(c, 16, -286, er, ery, '#ffffff');
-    blob(c, -15, -283, 4, 4, '#222222'); blob(c, 17, -283, 4, 4, '#222222');
-    // worried brows: the inner ends are raised
-    c.strokeStyle = '#3a2a1a'; c.lineWidth = 4; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(-27, -300); c.lineTo(-9, -309); c.moveTo(27, -300); c.lineTo(9, -309); c.stroke();
-    blob(c, 0, -262, 10, 10, '#2f6fd6'); blob(c, -3, -266, 3, 3, '#8fb8ff');
-    var mx = f.wide ? 20 : 16, my = f.wide ? 26 : 17;
-    blob(c, 0, -240, mx, my, '#4a1010');
-    blob(c, 0, -230, mx * 0.6, my * 0.4, '#e8606a');
-    // chef hat
-    fillPath(c, [[-30, -338], [30, -338], [30, -322], [-30, -322]], '#e8e8e8');
-    blob(c, 0, -352, 28, 22, '#ffffff');
-  }
-
-  function drawCopFace(c, f) {
-    blob(c, -13, -282, 6, 5, '#ffffff'); blob(c, 13, -282, 6, 5, '#ffffff');
-    blob(c, -13, -282, 3, 3, '#111111'); blob(c, 13, -282, 3, 3, '#111111');
-    // angry brows: the inner ends are pushed down
-    c.strokeStyle = '#1a1a1a'; c.lineWidth = 5; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(-23, -292); c.lineTo(-6, -287); c.moveTo(23, -292); c.lineTo(6, -287); c.stroke();
-    blob(c, 0, -268, 5, 4, '#a86a44');
-    blob(c, 0, -256, 14, 5, '#2a1a10');
-    if (f.mouth === 'open' || f.mouth === 'wide') {
-      blob(c, 0, -242, f.mouth === 'wide' ? 13 : 11, f.mouth === 'wide' ? 17 : 13, '#3a0c0c');
-    } else {
-      c.strokeStyle = '#2a1a10'; c.lineWidth = 4;
-      c.beginPath(); c.moveTo(-8, -244); c.lineTo(8, -244); c.stroke();
-    }
-    // cap with badge
-    blob(c, 0, -310, 40, 24, '#1b2f52');
-    fillPath(c, [[-40, -318], [40, -318], [40, -312], [-40, -312]], '#111111');
-    fillPath(c, [[-46, -302], [46, -302], [46, -293], [-46, -293]], '#14233f');
-    blob(c, 0, -322, 6, 6, '#e9c46a');
-  }
-
-  // running pose for a given point in the stride; the two legs and arms swing in opposite phase
-  function runPose(p, cop) {
-    var s = Math.sin(p), ll = 0.6 * s, rl = -0.6 * s;
-    var P = { ll: ll, ls: ll - Math.max(0, -s), rl: rl, rs: rl - Math.max(0, s), bob: -4 * Math.abs(s) };
-    if (cop) { P.lu = -0.7 * s; P.lf = P.lu + 1.3; P.ru = 0.7 * s; P.rf = P.ru + 1.3; }
-    else { P.lu = -0.55 * s; P.lf = P.lu + 0.8; P.ru = 0.55 * s; P.rf = P.ru + 0.8; }
-    return P;
-  }
-
-  function figTex(P, K, face) {
-    var cv = document.createElement('canvas');
-    cv.width = FW; cv.height = FH;
-    drawFig(cv.getContext('2d'), P, K, face);
-    return new THREE.CanvasTexture(cv);
-  }
-
-  function buildRodFrames() {
-    var out = { run: [] }, k;
-    for (k = 0; k < 6; k++) out.run.push(figTex(runPose(k * Math.PI / 3, false), LOOK_ROD, { wide: false }));
-    out.jump = figTex({ ll: 0.9, ls: -0.4, rl: 0.5, rs: -0.2, lu: -2.4, lf: -2.8, ru: 2.4, rf: 2.8 }, LOOK_ROD, { wide: true });
-    out.slide = figTex({ tilt: -0.35, ll: 1.1, ls: 1.25, rl: 0.9, rs: 1.0, lu: -1.2, lf: -1.6, ru: 2.3, rf: 2.6 }, LOOK_ROD, { wide: false });
-    out.caught = figTex({ ll: 0.4, ls: 0.2, rl: -0.4, rs: -0.2, lu: -2.5, lf: -2.9, ru: 2.5, rf: 2.9 }, LOOK_ROD, { wide: true });
+  // one canvas and texture per named pose; the textures are filled once the picture has loaded
+  function buildFrames(src, poses, onLoad) {
+    var names = Object.keys(poses), cvs = {}, out = {}, img = new Image();
+    names.forEach(function (n) {
+      cvs[n] = document.createElement('canvas');
+      cvs[n].width = FW; cvs[n].height = FH;
+      out[n] = new THREE.CanvasTexture(cvs[n]);
+    });
+    img.onload = function () {
+      names.forEach(function (n) { paintPose(cvs[n], img, poses[n]); out[n].needsUpdate = true; });
+      if (onLoad) onLoad();
+    };
+    img.onerror = function () { errs.push('figure picture did not load'); };
+    img.src = src;
     return out;
+  }
+
+  // running cycle: a gentle bob and lean; the stride itself is in the picture
+  function runPose(k) {
+    var s = Math.sin(k * Math.PI / 3);
+    return { dy: -7 * Math.abs(s), tilt: 0.03 * s };
+  }
+
+  function buildRodFrames(onLoad) {
+    var m = buildFrames(FIGURES.rod, {
+      r0: runPose(0), r1: runPose(1), r2: runPose(2), r3: runPose(3), r4: runPose(4), r5: runPose(5),
+      jump: { tilt: -0.08, sy: 1.02, dy: -4 },
+      slide: { tilt: -0.2 },
+      caught: { tilt: 0.15 }
+    }, onLoad);
+    return { run: [m.r0, m.r1, m.r2, m.r3, m.r4, m.r5], jump: m.jump, slide: m.slide, caught: m.caught };
   }
 
   function buildCopFrames() {
-    var out = { run: [] }, k;
-    for (k = 0; k < 6; k++) out.run.push(figTex(runPose(k * Math.PI / 3, true), LOOK_COP, { mouth: 'shut' }));
-    var legs = { ll: 0.3, ls: 0.1, rl: -0.25, rs: -0.2 };
-    out.reachR = figTex(Object.assign({ tilt: 0.1, bob: -2, lu: -0.5, lf: 0.9, ru: 1.5, rf: 1.5 }, legs), LOOK_COP, { mouth: 'open' });
-    out.reachL = figTex(Object.assign({ tilt: -0.1, bob: -2, lu: -1.5, lf: -1.5, ru: 0.5, rf: -0.9 }, legs), LOOK_COP, { mouth: 'open' });
-    out.shout = figTex({ ll: 0.35, ls: 0.15, rl: -0.35, rs: -0.15, lu: -2.6, lf: -2.9, ru: 2.6, rf: 2.9 }, LOOK_COP, { mouth: 'wide' });
-    out.stop = figTex({ ll: 0.05, ls: 0.02, rl: -0.05, rs: -0.02, lu: -0.15, lf: 0.1, ru: 2.7, rf: 3.1 }, LOOK_COP, { mouth: 'shut' });
-    return out;
+    var m = buildFrames(FIGURES.cop, {
+      r0: runPose(0), r1: runPose(1), r2: runPose(2), r3: runPose(3), r4: runPose(4), r5: runPose(5),
+      reachR: { tilt: 0.1, dy: -4 },
+      reachL: { tilt: -0.1, dy: -4 },
+      shout: { sy: 1.02, dy: -4 },
+      stop: {}
+    }, null);
+    return { run: [m.r0, m.r1, m.r2, m.r3, m.r4, m.r5], reachR: m.reachR, reachL: m.reachL, shout: m.shout, stop: m.stop };
   }
 
   /* ---------- scene ---------- */
@@ -349,8 +274,7 @@
     scene.add(player.group);
     figGeo = new THREE.PlaneGeometry(1.0, 2.0);
     figGeo.translate(0, 1.0, 0);
-    rodFrames = buildRodFrames();
-    rodOk = true;
+    rodFrames = buildRodFrames(function () { rodOk = true; });
     var rodMat = new THREE.MeshBasicMaterial({ map: rodFrames.run[0], transparent: true, alphaTest: 0.3, side: THREE.DoubleSide });
     player.spriteMat = rodMat;
     player.sprite = new THREE.Mesh(figGeo, rodMat);
@@ -361,15 +285,15 @@
     player.shadow = new THREE.Mesh(shGeo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
     scene.add(player.shadow);
 
-    // police officer: its own drawn chase cycle, with the flashing lights above the cap
+    // police officer: its own chase cycle, with the flashing lights above the cap
     cop.group = new THREE.Group();
     scene.add(cop.group);
     copFrames = buildCopFrames();
     cop.frames = copFrames;
     cop.sprite = new THREE.Mesh(figGeo, new THREE.MeshBasicMaterial({ map: copFrames.run[0], transparent: true, alphaTest: 0.3, side: THREE.DoubleSide }));
     cop.group.add(cop.sprite);
-    cop.lightA = addBox(cop.group, 0.16, 0.1, 0.14, 0xff2222, -0.12, 1.8, 0.1);
-    cop.lightB = addBox(cop.group, 0.16, 0.1, 0.14, 0x2266ff, 0.12, 1.8, 0.1);
+    cop.lightA = addBox(cop.group, 0.16, 0.1, 0.14, 0xff2222, -0.12, 2.04, 0.1);
+    cop.lightB = addBox(cop.group, 0.16, 0.1, 0.14, 0x2266ff, 0.12, 2.04, 0.1);
     cop.group.position.set(-1.1, 0, S.copGap);
 
     coinMat = new THREE.MeshLambertMaterial({ color: 0xffd23f, emissive: 0x553300 });
