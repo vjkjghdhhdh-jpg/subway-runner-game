@@ -2,7 +2,9 @@
   'use strict';
 
   var LANES = [-2, 0, 2];
-  var GRAV = 22, JUMP_V = 7.5, STAND_H = 1.7, SLIDE_H = 0.9, SLIDE_T = 0.7;
+  var GRAV = 22, JUMP_V = 8.5, STAND_H = 1.7, SLIDE_H = 0.9, SLIDE_T = 0.85;
+  var CROUCH_SCALE = 0.5;
+  var PLAYER_LINE = { v: 'player_line', t: 'مش بالعرض' };
   var Z_SPAWN = -110;
   var SLEEPER_STEP = 1.1, SLEEPER_COUNT = 36;
   var POLE_STEP = 12, POLE_COUNT = 12;
@@ -84,6 +86,22 @@
       curVoice = src;
       return true;
     } catch (e) { return false; }
+  }
+
+  // the character's own line ("مش بالعرض"): spoken when the clip exists, always shown as a subtitle
+  var subTimer = null;
+  function showSubtitle(text, ms) {
+    var el = document.getElementById('subtitle');
+    el.textContent = text;
+    el.classList.remove('hidden');
+    if (subTimer) clearTimeout(subTimer);
+    subTimer = setTimeout(function () { el.classList.add('hidden'); subTimer = null; }, ms);
+  }
+  function sayLine() {
+    var ok = playVoice(PLAYER_LINE.v, 1);
+    var ms = (ok && buffers[PLAYER_LINE.v]) ? buffers[PLAYER_LINE.v].duration * 1000 + 300 : 2200;
+    showSubtitle(PLAYER_LINE.t, Math.max(2200, ms));
+    return ok;
   }
 
   function tone(f0, f1, dur, type, vol, delay) {
@@ -372,6 +390,7 @@
     document.getElementById('menu').classList.add('hidden');
     document.getElementById('over').classList.add('hidden');
     S.state = 'playing';
+    sayLine();
   }
 
   /* ---------- story (narrated, before the first run) ---------- */
@@ -419,9 +438,12 @@
     S.hitKind = kind;
     S.catchDone = false;
     sfxCrash();
-    if (kind === 'train') playVoice('player_train', 1);
-    else if (kind === 'barrier') playVoice('player_hurt', 1);
-    else playVoice('player_no', 1);
+    // the character's line on every crash; the older crash clips play only if the line clip is missing
+    if (!sayLine()) {
+      if (kind === 'train') playVoice('player_train', 1);
+      else if (kind === 'barrier') playVoice('player_hurt', 1);
+      else playVoice('player_no', 1);
+    }
     S.copGap = 0.9;
   }
 
@@ -586,7 +608,7 @@
     player.group.position.set(player.x, player.y, 0);
     player.shadow.position.set(player.x, 0.02, 0);
     player.shadow.scale.setScalar(Math.max(0.5, 1 - player.y * 0.2));
-    var targetScale = player.sliding > 0 ? 0.55 : 1;
+    var targetScale = player.sliding > 0 ? CROUCH_SCALE : 1;
     player.sprite.scale.y += (targetScale - player.sprite.scale.y) * Math.min(1, dt * 20);
     player.sprite.position.y = (player.onGround && running) ? Math.abs(Math.sin(player.phase * 2)) * 0.05 : 0;
     player.sprite.rotation.z = dying ? Math.min(1.3, S.dieT * 2.5) : 0;
@@ -685,6 +707,19 @@
     get y() { return player.y; },
     get onGround() { return player.onGround; },
     get sliding() { return player.sliding; },
+    get spriteScale() { return player.sprite.scale.y; },
+    get nearest() {
+      var best = null;
+      for (var i = 0; i < objs.length; i++) {
+        var o = objs[i];
+        if (o.lane === player.laneIdx && o.z - o.hz < 0.35 && (best === null || o.z > best.z)) best = { z: o.z, kind: o.kind };
+      }
+      return best;
+    },
+    get line() {
+      var el = document.getElementById('subtitle');
+      return { text: PLAYER_LINE.t, voice: !!buffers[PLAYER_LINE.v], subtitle: el.textContent, shown: !el.classList.contains('hidden') };
+    },
     get dist() { return S.dist; },
     get coins() { return S.coins; },
     get speed() { return S.speed; },
