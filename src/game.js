@@ -7,17 +7,23 @@
   var Z_SPAWN = -110;
   var SLEEPER_STEP = 1.1, SLEEPER_COUNT = 36;
   var POLE_STEP = 12, POLE_COUNT = 12;
+  // easier play: trains approach a little slower, the police runs farther back
+  var TRAIN_SLOW = 0.85, COP_GAP = 2.8, COP_WOBBLE = 0.25;
+  var HOUSE_WIN = 3.0;     // how close the door has to pass for the runner to get in
+  var SAFE_TIME = 3.2;     // seconds of the safe scene before the result screen
   var STORY_LINES = [
-    { v: 'narr_1', t: 'روود كان بيبيع آيس كريم في حتة هادية، لحد ما الشرطة ظهرت وراه فجأة.' },
-    { v: 'narr_2', t: 'الشرطي جري وراه على السكة الحديد، والقطر جاي من بعيد.' },
-    { v: 'narr_3', t: 'اجري يا روود، وبص قدامك كويس... ويلا بينا!' }
+    'روود كان بيبيع آيس كريم في حتة هادية، لحد ما الشرطة ظهرت وراه فجأة.',
+    'الشرطي جري وراه على السكة الحديد، والقطر جاي من بعيد.',
+    'اجري يا روود، وبص قدامك كويس... ويلا بينا!'
   ];
 
   var renderer = null, scene = null, camera = null;
   var player = { laneIdx: 1, x: 0, y: 0, vy: 0, onGround: true, sliding: 0, phase: 0, stepAcc: 0, group: null, sprite: null, shadow: null, spriteMat: null };
   var cop = { group: null, x: 0, phase: 0, legL: null, legR: null, armL: null, armR: null, lightA: null, lightB: null };
-  var S = { state: 'story', t: 0, dist: 0, coins: 0, speed: 10, nextSpawn: 28, nextPant: 4, nextPolice: 3, dieT: 0, best: 0, hudDist: '', hudCoins: '', copGap: 2.2, hitKind: '', catchDone: false };
-  var objs = [], coinsArr = [], stripes = [], sleepers = [], poles = [], rails = [];
+  // coins: the total is kept across runs and game overs (saved on the device); runCoins is this run only
+  var S = { state: 'story', t: 0, dist: 0, coins: 0, runCoins: 0, speed: 10, nextSpawn: 28, nextPant: 4, nextPolice: 3, dieT: 0, best: 0, hudDist: '', hudCoins: '', copGap: COP_GAP, hitKind: '', catchDone: false,
+    strikes: 0, stumbleT: 0, shoutAt: -1, lastShoutT: -100, nextHouse: 40, houseSide: -1 };
+  var objs = [], coinsArr = [], stripes = [], sleepers = [], poles = [], rails = [], houses = [];
   var coinMat = null, rodOk = false;
   var ctx = null, master = null, sfxBus = null, voiceBus = null, noiseBuf = null;
   var buffers = {}, failedVoices = [], curVoice = null;
@@ -25,7 +31,7 @@
   var pd = null;
   var lastFrame = 0;
   var errs = [];
-  var story = { line: -1, skip: false, timer: null, done: false, started: false };
+  var story = { line: -1, skip: false, timers: [], done: false, started: false, waitTap: false, tries: 0 };
 
   function rnd(a, b) { return a + Math.random() * (b - a); }
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
@@ -72,8 +78,10 @@
     loadVoices();
   }
 
+  var played = {};
   function playVoice(name, vol) {
     if (!ctx || !buffers[name]) return false;
+    played[name] = (played[name] || 0) + 1;
     try {
       if (curVoice) { try { curVoice.stop(); } catch (e) {} }
       var src = ctx.createBufferSource();
@@ -313,6 +321,23 @@
     return o;
   }
 
+  // a house beside the track: its door faces the outer lane on its side (side -1 = left, 1 = right)
+  function addHouse(side, z) {
+    var g = new THREE.Group();
+    var doorX = side * 3.25;   // the door faces the outer lane on this side
+    addBox(g, 2.4, 4.2, 9, 0xd9a066, side * 4.45, 2.1, 0);
+    addBox(g, 2.8, 0.4, 9.4, 0x8b2e1f, side * 4.45, 4.35, 0);
+    addBox(g, 0.1, 2.5, 2.0, 0x5a3418, doorX, 1.25, 0);
+    addBox(g, 0.1, 0.5, 2.4, 0xffd23f, doorX, 2.9, 0);
+    addBox(g, 0.1, 0.8, 0.9, 0xffe9a8, side * 3.22, 2.9, 3.0);
+    addBox(g, 0.1, 0.8, 0.9, 0xffe9a8, side * 3.22, 2.9, -3.0);
+    g.position.set(0, 0, z);
+    scene.add(g);
+    var h = { side: side, z: z, mesh: g, used: false };
+    houses.push(h);
+    return h;
+  }
+
   function spawnChunk() {
     var r = Math.random();
     var type;
@@ -364,20 +389,29 @@
 
   /* ---------- game flow ---------- */
 
-  function score() { return Math.floor(S.dist) + S.coins * 10; }
+  function score() { return Math.floor(S.dist) + S.runCoins * 10; }
+
+  function saveCoins() {
+    try { localStorage.setItem('subway-coins', String(S.coins)); } catch (e) {}
+  }
 
   function resetWorld() {
     objs.forEach(function (o) { scene.remove(o.mesh); });
     coinsArr.forEach(function (c) { scene.remove(c.mesh); });
+    houses.forEach(function (h) { scene.remove(h.mesh); });
     objs = [];
     coinsArr = [];
+    houses = [];
     player.laneIdx = 1; player.x = 0; player.y = 0; player.vy = 0;
     player.onGround = true; player.sliding = 0; player.phase = 0; player.stepAcc = 0;
     player.sprite.rotation.z = 0;
     player.sprite.scale.y = 1;
-    S.t = 0; S.dist = 0; S.coins = 0; S.speed = 10;
+    player.sprite.visible = true;
+    S.t = 0; S.dist = 0; S.runCoins = 0; S.speed = 10;   // S.coins (the total) is not reset
     S.nextSpawn = 28; S.nextPant = 4; S.nextPolice = 3; S.dieT = 0;
-    S.copGap = 2.2; S.catchDone = false; S.hitKind = '';
+    S.nextHouse = 40; S.houseSide = -1;
+    S.copGap = COP_GAP; S.catchDone = false; S.hitKind = '';
+    S.strikes = 0; S.stumbleT = 0; S.shoutAt = -1; S.lastShoutT = -100;
     cop.x = 0;
   }
 
@@ -392,30 +426,56 @@
 
   /* ---------- story (narrated, before the first run) ---------- */
 
-  function storyStep(i) {
-    if (S.state !== 'story') return;
-    story.line = i;
-    if (i >= STORY_LINES.length) { storyEnd(); return; }
-    var L = STORY_LINES[i];
-    document.getElementById('story-text').textContent = L.t;
-    var ok = playVoice(L.v, 1);
-    var ms = (ok && buffers[L.v]) ? buffers[L.v].duration * 1000 + 350 : 3000;
-    story.timer = setTimeout(function () {
-      story.timer = null;
-      if (story.skip) storyEnd(); else storyStep(i + 1);
-    }, ms);
+  // The intro narration (intro.mp3) plays once at the start; the three story lines are shown in turn
+  // while it plays. If the browser blocks sound until a tap, the story waits for the first tap.
+  function storyPlay() {
+    if (S.state !== 'story' || story.done) return;
+    story.waitTap = false;
+    if (!buffers.intro && failedVoices.indexOf('intro') < 0 && story.tries < 30) {
+      story.tries++;
+      story.timers.push(setTimeout(storyPlay, 150));   // still decoding
+      return;
+    }
+    var ok = playVoice('intro', 1);
+    var total = ((ok && buffers.intro) ? buffers.intro.duration : 9) * 1000 + 400;
+    var per = total / STORY_LINES.length;
+    STORY_LINES.forEach(function (line, i) {
+      story.timers.push(setTimeout(function () {
+        if (S.state !== 'story') return;
+        story.line = i;
+        document.getElementById('story-text').textContent = line;
+      }, i * per));
+    });
+    story.timers.push(setTimeout(storyEnd, total));
   }
 
   function storyStart() {
     if (story.started) return;
     story.started = true;
-    storyStep(0);
+    initAudio();
+    if (ctx && ctx.state !== 'running') {
+      story.waitTap = true;
+      document.getElementById('story-text').textContent = 'اضغط على الشاشة عشان القصة تبدأ';
+      return;
+    }
+    storyPlay();
+  }
+
+  // first tap (or Enter) after a blocked autoplay: resume the sound, then play the intro
+  function tapToStory() {
+    if (!story.waitTap) return;
+    story.waitTap = false;
+    initAudio();
+    // do not wait for the resume promise: the story must go on even if the browser keeps the sound off
+    if (ctx && ctx.resume) { try { var p = ctx.resume(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+    storyPlay();
   }
 
   function storyEnd() {
     if (story.done) return;
     story.done = true;
-    if (story.timer) { clearTimeout(story.timer); story.timer = null; }
+    story.timers.forEach(function (t) { clearTimeout(t); });
+    story.timers = [];
     S.state = 'menu';
     document.getElementById('story').classList.add('hidden');
     document.getElementById('menu').classList.remove('hidden');
@@ -423,9 +483,27 @@
 
   function skipStory() {
     if (S.state !== 'story' || story.done) return;
-    // the current line finishes, then the story ends: the voice is never cut mid-word
-    story.skip = true;
+    // skip: stop the narration and go to the menu
+    if (curVoice) { try { curVoice.stop(); } catch (e) {} }
     document.getElementById('skip-btn').classList.add('hidden');
+    storyEnd();
+  }
+
+  // A hit with a barrier or a beam is forgiven once per run: he stumbles, the police comes closer,
+  // and the next hit (or any train) is a catch.
+  function hit(kind, o) {
+    if (S.state !== 'playing') return;
+    if (kind !== 'train' && S.strikes < 1) {
+      S.strikes++;
+      o.spent = true;
+      S.stumbleT = 0.9;
+      S.shoutAt = S.t + 1.0;
+      sfxCrash();
+      playVoice('player_hurt', 1);
+      S.copGap = Math.min(S.copGap, 2.4) - 0.6;
+      return;
+    }
+    crash(kind);
   }
 
   function crash(kind) {
@@ -438,18 +516,34 @@
     if (kind === 'train') playVoice('player_train', 1);
     else if (kind === 'barrier') playVoice('player_hurt', 1);
     else playVoice('player_no', 1);
-    S.copGap = 0.9;
+    S.copGap = 1.6;
   }
 
+  // the house: he runs in, the police stops, the runner's line plays, then the safe screen
+  function enterHouse(h) {
+    h.used = true;
+    S.state = 'safe';
+    S.dieT = 0;
+    S.hitKind = 'house';
+    S.shoutAt = -1;
+    player.sprite.visible = false;
+    sfxSwoosh();
+    playVoice('hero', 1);
+  }
+
+  // result screen: 'over' (caught) or 'safe' (got into the house)
   function gameOver() {
+    var safe = S.state === 'safe';
     S.state = 'over';
     var sc = score();
     if (sc > S.best) S.best = sc;
     try { localStorage.setItem('subway-best', String(S.best)); } catch (e) {}
-    playVoice('player_gameover', 1);
-    sfxSting();
+    saveCoins();
+    if (!safe) { playVoice('player_gameover', 1); sfxSting(); }
+    document.getElementById('over-title').textContent = safe ? 'دخلت البيت! نجيت' : 'خلاص... وقعت!';
     document.getElementById('over-stats').textContent =
-      'المسافة: ' + Math.floor(S.dist) + ' م  |  عملات: ' + S.coins + '  |  النتيجة: ' + sc + '  |  أفضل نتيجة: ' + S.best;
+      'المسافة: ' + Math.floor(S.dist) + ' م  |  عملات الجري ده: ' + S.runCoins +
+      '  |  مجموع عملاتك: ' + S.coins + '  |  النتيجة: ' + sc + '  |  أفضل نتيجة: ' + S.best;
     document.getElementById('over').classList.remove('hidden');
   }
 
@@ -479,13 +573,14 @@
 
   function checkCollisions() {
     var ph = player.sliding > 0 ? SLIDE_H : STAND_H;
-    var px0 = player.x - 0.38, px1 = player.x + 0.38, py0 = player.y, py1 = player.y + ph;
+    var px0 = player.x - 0.33, px1 = player.x + 0.33, py0 = player.y, py1 = player.y + ph;
     for (var i = 0; i < objs.length; i++) {
       var o = objs[i];
+      if (o.spent) continue;
       if (px0 < o.lx + o.hx && px1 > o.lx - o.hx && py0 < o.y1 && py1 > o.y0 &&
           o.z - o.hz < 0.35 && o.z + o.hz > -0.35) {
-        crash(o.kind);
-        return;
+        hit(o.kind, o);
+        if (S.state !== 'playing') return;
       }
     }
     for (var j = coinsArr.length - 1; j >= 0; j--) {
@@ -495,19 +590,30 @@
         scene.remove(c.mesh);
         coinsArr.splice(j, 1);
         S.coins++;
+        S.runCoins++;
+        saveCoins();
         sfxCoin();
+      }
+    }
+    // the house door: a runner standing in the outer lane on that side, as the door passes, goes in
+    for (var hh = 0; hh < houses.length; hh++) {
+      var hs = houses[hh];
+      if (!hs.used && Math.abs(hs.z) < HOUSE_WIN && player.laneIdx === (hs.side < 0 ? 0 : 2) &&
+          Math.abs(player.x - LANES[player.laneIdx]) < 0.6) {
+        enterHouse(hs);
+        return;
       }
     }
   }
 
   function update(dt) {
     var st = S.state;
-    var running = st === 'playing', dying = st === 'dying';
+    var running = st === 'playing', dying = st === 'dying', safe = st === 'safe';
 
     if (running) { S.t += dt; S.speed = Math.min(24, 10 + S.t * 0.35); }
-    if (dying) { S.speed *= Math.exp(-dt * 5); S.dieT += dt; }
+    if (dying || safe) { S.speed *= Math.exp(-dt * 5); S.dieT += dt; }
     var mv = S.speed * dt;
-    if (running || dying) S.dist += mv;
+    if (running || dying || safe) S.dist += mv;
 
     if (running) {
       S.nextPant -= dt;
@@ -518,9 +624,11 @@
         sfxSiren();
         S.nextPolice = rnd(7, 12);
       }
+      if (S.shoutAt >= 0 && S.t >= S.shoutAt) { S.shoutAt = -1; playVoice('police', 1); }
+      if (S.stumbleT > 0) S.stumbleT = Math.max(0, S.stumbleT - dt);
     }
 
-    if (running || dying) {
+    if (running || dying || safe) {
       player.x += (LANES[player.laneIdx] - player.x) * Math.min(1, dt * 14);
     }
     if (running) {
@@ -543,10 +651,18 @@
 
     for (var i = objs.length - 1; i >= 0; i--) {
       var o = objs[i];
-      o.z += mv;
+      // trains come on a little slower than the rest of the track
+      var step = o.kind === 'train' ? mv * TRAIN_SLOW : mv;
+      o.z += step;
       o.mesh.position.z = o.z;
-      if (o.wheels) for (var w = 0; w < o.wheels.length; w++) o.wheels[w].rotation.x += mv / 0.35;
+      if (o.wheels) for (var w = 0; w < o.wheels.length; w++) o.wheels[w].rotation.x += step / 0.35;
       if (o.z - o.hz > 8) { scene.remove(o.mesh); objs.splice(i, 1); }
+    }
+    for (var hi = houses.length - 1; hi >= 0; hi--) {
+      var hs = houses[hi];
+      hs.z += mv;
+      hs.mesh.position.z = hs.z;
+      if (hs.z > 14) { scene.remove(hs.mesh); houses.splice(hi, 1); }
     }
     for (var k = coinsArr.length - 1; k >= 0; k--) {
       var c = coinsArr[k];
@@ -569,18 +685,28 @@
       var diff = Math.min(1, S.t / 90);
       S.nextSpawn = S.dist + Math.max(15, 20 - diff * 5) + rnd(0, 4);
     }
+    if (running && S.dist >= S.nextHouse) {
+      addHouse(S.houseSide, Z_SPAWN);
+      S.houseSide = -S.houseSide;
+      S.nextHouse = S.dist + rnd(55, 75);
+    }
 
     if (running) checkCollisions();
 
-    if (running || dying) {
-      // police chase: runs beside the player, gap pulses while chasing, closes in after a hit
-      var cs = dying ? 0.3 : 1;
+    if (running || dying || safe) {
+      // police chase: runs beside the player, gap pulses while chasing, closes in after a hit.
+      // In the safe state (inside the house) the policeman stops where he is.
+      var cs = dying ? 0.3 : (safe ? 0 : 1);
       var tx = player.x + (player.x >= 0 ? -1.1 : 1.1);
       cop.x += (tx - cop.x) * Math.min(1, dt * 6);
       cop.phase += dt * S.speed * 0.9 * cs;
       if (running) {
-        var gapTarget = 2.0 + 0.35 * Math.sin(S.t * 0.9);
+        var gapTarget = COP_GAP + COP_WOBBLE * Math.sin(S.t * 0.9);
         S.copGap += (gapTarget - S.copGap) * Math.min(1, dt * 1.5);
+        // the policeman is close: he shouts once, with a pause before the next shout
+        if (S.copGap < 1.5 && S.t - S.lastShoutT > 6) { S.lastShoutT = S.t; playVoice('police', 1); }
+        if (S.stumbleT > 0) player.sprite.rotation.z = Math.sin(S.stumbleT * 20) * 0.25;
+        else player.sprite.rotation.z = 0;
       }
       var zt = dying ? Math.max(0.5, S.copGap - S.dieT * 1.2) : S.copGap;
       cop.group.position.set(cop.x, 0, zt);
@@ -596,7 +722,7 @@
 
     if (dying && !S.catchDone && S.hitKind !== 'train' && S.dieT > 1.0) {
       S.catchDone = true;
-      playVoice('police_catch', 1);
+      playVoice('police', 1);
     }
 
     player.group.position.set(player.x, player.y, 0);
@@ -605,7 +731,7 @@
     var targetScale = player.sliding > 0 ? CROUCH_SCALE : 1;
     player.sprite.scale.y += (targetScale - player.sprite.scale.y) * Math.min(1, dt * 20);
     player.sprite.position.y = (player.onGround && running) ? Math.abs(Math.sin(player.phase * 2)) * 0.05 : 0;
-    player.sprite.rotation.z = dying ? Math.min(1.3, S.dieT * 2.5) : 0;
+    if (dying) player.sprite.rotation.z = Math.min(1.3, S.dieT * 2.5);
 
     camera.position.x += (player.x * 0.5 - camera.position.x) * Math.min(1, dt * 6);
     camera.position.y = 4.2;
@@ -618,6 +744,7 @@
     if (cc !== S.hudCoins) { document.getElementById('hud-coins').textContent = cc; S.hudCoins = cc; }
 
     if (dying && S.dieT > 3.4) gameOver();
+    if (safe && S.dieT > SAFE_TIME) gameOver();
   }
 
   function loop(now) {
@@ -638,7 +765,7 @@
     var k = e.key;
     if (k === 'Enter') {
       if (e.repeat) return;
-      if (S.state === 'story') skipStory();
+      if (S.state === 'story') { if (story.waitTap) tapToStory(); else skipStory(); }
       else if (S.state === 'menu' || S.state === 'over') startGame();
       return;
     }
@@ -652,7 +779,12 @@
     if (handled) e.preventDefault();
   }
 
-  function onPointerDown(e) { initAudio(); pd = { x: e.clientX, y: e.clientY }; }
+  function onPointerDown(e) {
+    initAudio();
+    pd = { x: e.clientX, y: e.clientY };
+    // the first tap starts the story when the browser blocked the sound until a tap
+    if (story.waitTap) tapToStory();
+  }
 
   function onPointerUp(e) {
     if (!pd) return;
@@ -689,6 +821,7 @@
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('resize', onResize);
     try { S.best = Number(localStorage.getItem('subway-best')) || 0; } catch (e) {}
+    try { S.coins = Number(localStorage.getItem('subway-coins')) || 0; } catch (e) {}
     initAudio();
     lastFrame = performance.now();
     requestAnimationFrame(loop);
@@ -714,6 +847,15 @@
     },
     get dist() { return S.dist; },
     get coins() { return S.coins; },
+    get runCoins() { return S.runCoins; },
+    get houses() { return houses.length; },
+    get houseUsed() { return houses.some(function (h) { return h.used; }); },
+    get strikes() { return S.strikes; },
+    get copGap() { return S.copGap; },
+    get shownStoryText() { return document.getElementById('story-text').textContent; },
+    get overTitle() { return document.getElementById('over-title').textContent; },
+    get hasStoryWaitTap() { return story.waitTap; },
+    get played() { return JSON.parse(JSON.stringify(played)); },
     get speed() { return S.speed; },
     get objects() { return objs.length; },
     get trains() { return objs.filter(function (o) { return o.kind === 'train'; }).length; },
@@ -732,6 +874,9 @@
     jump: jump,
     slide: slide,
     spawnTest: function (kind, lane, z) { return addObs(kind, lane, z).z; },
+    spawnHouse: function (side, z) { return addHouse(side, z).z; },
+    hitTest: function (kind) { hit(kind, { kind: kind }); },
+    tapTest: function () { onPointerDown({ clientX: 0, clientY: 0 }); onPointerUp({ clientX: 0, clientY: 0 }); },
     pump: function (sec) { var n = Math.round(sec * 60); for (var i = 0; i < n; i++) update(1 / 60); }
   };
 
